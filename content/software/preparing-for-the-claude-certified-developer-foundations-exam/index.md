@@ -1,6 +1,7 @@
 ---
 title: "Preparing for the Claude Certified Developer Foundations Exam"
 date: 2026-11-01T16:00:00+02:00
+lastmod: 2026-12-03T14:59:09+02:00
 draft: false
 tags: ["software", "ai", "claude", "llm", "agents", "mcp", "certification", "ai-generated"]
 description: "A study guide for Anthropic's CCDV-F exam, worked through one Claude-powered payments support assistant: the API, models and cost, prompting and context, tools and MCP, agents, Claude Code, security and evals, with practice questions for each domain."
@@ -8,7 +9,7 @@ description: "A study guide for Anthropic's CCDV-F exam, worked through one Clau
 
 The Claude Certified Developer – Foundations exam (CCDV-F) tests whether you can build, integrate and ship applications on Claude, not whether you can write a clever prompt. Its exam guide describes the target candidate as someone with one to five years of software engineering and at least six months of hands-on work with Claude or a comparable LLM, proficient in Python or TypeScript.[^guide]
 
-This post works through the exam blueprint using one application: a **support assistant for the payments API** from earlier posts on this site. Merchants ask it why a payment failed; it looks up payment status, can issue refunds, and overnight it summarises the day's disputes. Every domain of the exam shows up somewhere in building it. Code is Python, using the official `anthropic` SDK. Each section ends with practice questions in the exam's style; they're written from the public blueprint only, not from the exam itself.
+This post works through the exam blueprint using one application: a **support assistant for the payments API** from earlier posts on this site. Merchants ask it why a payment failed; it looks up payment status, can issue refunds, and overnight it summarises the day's disputes. Every domain of the exam shows up somewhere in building it. Code is Python, using the official `anthropic` SDK. Each section ends with practice questions in the exam's style; they're written from the public blueprint only, not from the exam itself. If terms such as token, context window or temperature are new to you, the "Concepts to know first" section below defines them.
 
 ## The exam at a glance
 
@@ -27,11 +28,27 @@ The score report shows percent-correct per domain, but only the total scaled sco
 
 Applications and Integration is a third of the exam on its own, and much of it is general software engineering (REST, JSON, async, version control, refactoring) rather than anything Claude-specific. The sections below follow the order you'd build the assistant in, not the blueprint's numbering, and each heading gives the domain's weight.
 
+## Concepts to know first
+
+The rest of the post uses these terms freely, so they're defined here once.
+
+- **Large language model (LLM).** A model trained on vast amounts of text that generates text in response: answering questions, summarising, writing code. Claude is one.[^glossary]
+- **Token.** The unit a model reads and writes: a word, part of a word, or a character. On current Claude models a token is roughly 3.5 English characters. Prices, limits and sizes are all counted in tokens; **MTok** means a million tokens.[^glossary]
+- **Prompt.** Everything you send the model: a **system prompt** (standing instructions, such as its role and rules, set by the developer) plus the **messages** of the conversation, alternating `user` and `assistant` turns.
+- **Context window.** The model's working memory: how much text it can consider at once, prompt and answer together.[^glossary] The model remembers nothing between requests, so anything it should know has to be sent again, inside the window, each time.
+- **Generation and sampling.** The model writes its answer one token at a time. At each step it scores every possible next token, and one is *sampled* (picked, with some randomness) from the likely candidates. So the same prompt can give different answers: output is **non-deterministic**.
+- **Temperature.** A **sampling parameter**: a request setting that controls that randomness. Low temperature sticks to the most probable wording; high temperature gives more varied, creative output. `top_p` and `top_k` are related settings that limit which candidate tokens can be picked. Even at temperature 0, outputs aren't guaranteed identical.[^glossary]
+- **Thinking and effort.** Current Claude models can reason step by step in a separate thinking block before the final answer. **Effort** is the setting for how much reasoning and work the model puts into a response.
+- **Tool.** A function you describe to the model (a name, what it does, its inputs), such as "look up a payment". The model can ask for it to be called; your code runs it and sends back the result.
+- **Agent.** A model running in a loop, choosing tools and acting on their results until a task is done, rather than answering once.
+- **Eval.** Short for evaluation: a set of test inputs plus a way to score the outputs, rerun whenever the prompt or model changes. It's the LLM equivalent of a test suite.
+- **Latency.** How long a response takes. **Time to first token** is how long before the first token of the answer arrives.[^glossary]
+
 ## Models, tokens and cost (Domain 5, 16.8%)
 
-### How the model works, briefly
+### What follows from how the model works
 
-A model reads text as **tokens** and generates one token at a time, each chosen from a probability distribution over the next token. Two consequences matter for the exam. Output is **non-deterministic**: the same prompt can produce different answers, so you test with many samples, not one. Sampling parameters (`temperature`, `top_p`, `top_k`) used to be the dial for this, but requests to Opus 5.5 must omit them; Anthropic's advice is to steer with prompting, and notes that `temperature = 0` never guaranteed identical outputs anyway.[^opus55] And everything the model knows about your request has to fit in its **context window**, which on every current Claude model is 1M tokens, with up to 128K output tokens per synchronous request.[^models]
+Two consequences of the mechanics above matter for the exam. Because output is non-deterministic, you test with many samples, not one. Sampling parameters (`temperature`, `top_p`, `top_k`) used to be the dial for this, but requests to Opus 5.5 must omit them; Anthropic's advice is to steer with prompting instead.[^opus55] And the context window on every current Claude model is 1M tokens, with up to 128K output tokens per synchronous (non-batch) request.[^models]
 
 Prompting without examples is **zero-shot**; giving one or several worked examples is **one-shot** or **multi-shot** (few-shot) prompting. Examples are one of the most reliable ways to steer format and tone (see the prompting section).
 
@@ -48,10 +65,10 @@ All four take text and images, use tools, and have a 1M-token window. Anthropic'
 
 **Fast mode** is a separate latency lever: `speed: "fast"` runs the same Opus 5.5 model with up to 2.5× more output tokens per second, at $8 / $40 per MTok. The gain is in output speed, not time to first token, and it isn't available through the Batches API.[^fastmode]
 
-**Every model ID is a pinned snapshot**, including the dateless IDs used from the 4.6 generation on.[^models] Pin the ID in configuration, and treat a model upgrade as a change that needs your evals rerun, because behaviour does change between releases. Three examples from the current generation:
+**Every model ID is a pinned snapshot**, a fixed model version that won't change underneath you, including the dateless IDs used from the 4.6 generation on.[^models] Pin the ID in configuration, and treat a model upgrade as a change that needs your evals rerun, because behaviour does change between releases. Three examples from the current generation:
 
-- Claude 4.6 and later reject a **prefilled assistant message** with a 400; use structured outputs or instructions instead.[^errors]
-- Opus 5.5, Sonnet 5.5 and Fable 5.1 reject **forced tool use** (`tool_choice` of `any` or `tool`); only `auto` and `none` are accepted.[^errors]
+- Claude 4.6 and later reject a **prefilled assistant message** (starting Claude's reply for it, say with `{`) with a 400; use structured outputs or instructions instead.[^errors]
+- Opus 5.5, Sonnet 5.5 and Fable 5.1 reject **forced tool use**, requiring the model to call a tool (`tool_choice` of `any` or `tool`); only `auto` and `none` are accepted.[^errors]
 - Opus 5.5 defaults to `medium` effort where Opus 5 defaulted to `high`, so a request that omits effort does less reasoning than it did on the old model.[^effort]
 
 ### Thinking and effort
@@ -64,12 +81,12 @@ Two cost facts follow. Thinking tokens are **billed as output tokens** even when
 
 ### Prompt caching
 
-The assistant sends the same long system prompt (policies, refund rules) and the same tool definitions on every request. **Prompt caching** stops you paying full price for that repeated prefix.
+The assistant sends the same long system prompt (policies, refund rules) and the same tool definitions on every request. **Prompt caching** stops you paying full price for that repeated **prefix** (the opening part of the prompt that's identical across requests): Anthropic keeps its processed form for a while, and a later request starting with the same text reuses it, a **cache hit**, at a fraction of the price.
 
 ![The cache prefix is evaluated in order: tools, then system, then messages. A cache_control breakpoint after the system prompt caches the tool definitions and system prompt; the conversation messages after the breakpoint are processed normally. Changing a tool invalidates everything after it](cache-prefix.svg)
 
-- The cache covers the prompt in a fixed order, **`tools`, then `system`, then `messages`**, up to the block marked with `cache_control`. A change at one level invalidates that level and everything after it.[^caching]
-- The default lifetime is **5 minutes**, refreshed each time the entry is read; `"ttl": "1h"` gives an hour.[^caching]
+- The cache covers the prompt in a fixed order, **`tools`, then `system`, then `messages`**, up to the block marked with `cache_control` (a **breakpoint**). A change at one level invalidates that level and everything after it.[^caching]
+- The default lifetime (**TTL**, time to live) is **5 minutes**, refreshed each time the entry is read; `"ttl": "1h"` gives an hour.[^caching]
 - Pricing relative to base input: a 5-minute write costs **1.25×**, a 1-hour write **2×**, and a read **0.1×** (0.05× on Opus 5.5 and Sonnet 5.5, 0.025× on Fable 5.1).[^caching]
 - You can set up to **4** explicit breakpoints, or add one top-level `cache_control` for automatic caching that moves the breakpoint forward as the conversation grows. Prompts below the minimum length (512 tokens on the current models) aren't cached, and no error is returned.[^caching]
 - `usage` reports `cache_creation_input_tokens` and `cache_read_input_tokens`; if both are 0, nothing was cached.[^caching]
@@ -159,7 +176,7 @@ Choosing between realtime and batch is a staple exam question: user-facing and i
 
 ### The request
 
-The Messages API is **stateless**: each request carries the whole conversation, as alternating `user` and `assistant` messages, plus a top-level `system` prompt. Your application owns the history.
+The Messages API is **stateless**, meaning it keeps nothing between requests: each request carries the whole conversation, as alternating `user` and `assistant` messages, plus a top-level `system` prompt. Your application owns the history.
 
 ```python
 history = [{"role": "user", "content": "Why did pay_8812 fail?"}]
@@ -193,7 +210,7 @@ A `refusal` arrives as a normal HTTP 200, not an error.[^stop] One trap: Claude 
 
 ### Streaming
 
-For a chat interface, stream. With `stream: true` the API sends server-sent events in a fixed order: `message_start`, then for each content block a `content_block_start`, one or more `content_block_delta`s and a `content_block_stop`, then `message_delta` (whose `usage` is cumulative) and `message_stop`. `ping` events can appear anywhere.[^streaming] Deltas come in types: `text_delta`, `input_json_delta` for tool arguments, and `thinking_delta` plus a `signature_delta` for thinking.[^streaming]
+For a chat interface, **stream**: receive the answer in pieces as it's generated, instead of waiting for all of it. With `stream: true` the API sends **server-sent events** (a standard way for a server to push a series of events down one HTTP response) in a fixed order: `message_start`, then for each content block a `content_block_start`, one or more `content_block_delta`s and a `content_block_stop`, then `message_delta` (whose `usage` is cumulative) and `message_stop`. `ping` events can appear anywhere.[^streaming] Deltas (the incremental chunks) come in types: `text_delta`, `input_json_delta` for tool arguments, and `thinking_delta` plus a `signature_delta` for thinking.[^streaming]
 
 ```python
 with client.messages.stream(
@@ -220,7 +237,7 @@ Errors can arrive **mid-stream, after a 200**: an `overloaded_error` comes as an
 | 500 | `api_error` | Yes, with exponential backoff |
 | 529 | `overloaded_error` | Yes, with backoff |
 
-The official SDK already retries connection errors, 429s and 5xx responses **twice by default** with exponential backoff, honouring `retry-after`; configure it with `max_retries`.[^errors] Every response carries a `request-id` header (`message._request_id` in Python), which is what support needs.[^errors] Retrying a request that *does* something (issuing a refund) is the same problem as any other API: it needs an idempotency key, as covered in the [API failure post]({{< relref "designing-an-api-that-survives-failure/index.md" >}}).
+The official SDK already retries connection errors, 429s and 5xx responses **twice by default** with exponential backoff (waiting longer after each failed attempt), honouring `retry-after`; configure it with `max_retries`.[^errors] Every response carries a `request-id` header (`message._request_id` in Python), which is what support needs.[^errors] Retrying a request that *does* something (issuing a refund) is the same problem as any other API: it needs an idempotency key (a unique ID that lets the server recognise a repeat and not act twice), as covered in the [API failure post]({{< relref "designing-an-api-that-survives-failure/index.md" >}}).
 
 ### Images and documents
 
@@ -235,7 +252,7 @@ messages = [{"role": "user", "content": [
 
 ### Structured outputs
 
-The dispute job feeds a dashboard, so its output must parse. **Structured outputs** constrain the response to a JSON schema with constrained decoding: always valid JSON, required fields present, correct types.[^structured]
+The dispute job feeds a dashboard, so its output must parse. **Structured outputs** constrain the response to a JSON schema with **constrained decoding**, where at each step the model may only pick tokens that keep the output valid against the schema. The result is always valid JSON, required fields present, correct types.[^structured]
 
 ```python
 summary_schema = {
@@ -257,7 +274,7 @@ response = client.messages.create(
 )
 ```
 
-The Python SDK's `messages.parse()` takes a Pydantic model instead and returns `parsed_output`. The guarantee has edges you're expected to know: a `refusal` or a `max_tokens` stop can still produce output that doesn't match the schema; enum casing can drift; objects must set `additionalProperties: false`; and numeric and string-length constraints (`minimum`, `maxLength`) aren't supported. **Strict tool use** (`strict: true` on a tool) gives the same guarantee for tool inputs.[^structured]
+The Python SDK's `messages.parse()` takes a Pydantic model (a Python class describing the data's shape) instead and returns `parsed_output`. The guarantee has edges you're expected to know: a `refusal` or a `max_tokens` stop can still produce output that doesn't match the schema; enum casing can drift; objects must set `additionalProperties: false`; and numeric and string-length constraints (`minimum`, `maxLength`) aren't supported. **Strict tool use** (`strict: true` on a tool) gives the same guarantee for tool inputs.[^structured]
 
 ### Using Claude through a cloud platform
 
@@ -324,7 +341,7 @@ Anthropic's own guide gives a short list worth knowing well:[^prompting]
 
 ### Context engineering
 
-Prompt engineering is about the instructions; **context engineering** is about everything in the window: "curating and maintaining the optimal set of tokens (information) during LLM inference". Recall degrades as context grows ("context rot"), so treat context as a finite budget and aim for "the smallest possible set of high-signal tokens".[^context] In practice:
+Prompt engineering is about the instructions; **context engineering** is about everything in the window: "curating and maintaining the optimal set of tokens (information) during LLM inference", inference being the model running on your request. Recall degrades as context grows ("context rot"), so treat context as a finite budget and aim for "the smallest possible set of high-signal tokens".[^context] In practice:
 
 - **Write the system prompt at the right altitude**, between brittle hard-coded logic and vague guidance; start minimal and add instructions for observed failures.
 - **Retrieve just in time.** Keep identifiers (a payment ID, a file path) in context and let tools load the data when needed, rather than pasting everything up front.
@@ -338,7 +355,7 @@ Long-running sessions need one of three techniques:[^context]
 | Structured note-taking | The agent writes notes to memory outside the window and reads them back | Iterative work with milestones |
 | Subagents | Specialised agents explore in clean windows and return condensed summaries | Research or analysis that benefits from parallel exploration |
 
-The API has server-side versions. **Compaction** replaces older turns with a summary Claude writes on the server.[^compaction] **Context editing** (beta, `context-management-2025-06-27`) removes specific content instead: `clear_tool_uses_20250919` clears old tool results once input passes a threshold (100,000 tokens by default, keeping the most recent three tool uses), and `clear_thinking_20251015` clears old thinking blocks. It pairs with the **memory tool**: Claude is warned before results are cleared so it can save what matters.[^contextediting] Clearing content changes the prefix, so it costs cache hits; `clear_at_least` keeps that worthwhile.[^contextediting]
+The API has server-side versions. **Compaction** replaces older turns with a summary Claude writes on the server.[^compaction] **Context editing** (beta, `context-management-2025-06-27`) removes specific content instead: `clear_tool_uses_20250919` clears old tool results once input passes a threshold (100,000 tokens by default, keeping the most recent three tool uses), and `clear_thinking_20251015` clears old thinking blocks. It pairs with the **memory tool**, which lets Claude save and read files outside the context window: Claude is warned before results are cleared so it can save what matters.[^contextediting] Clearing content changes the prefix, so it costs cache hits; `clear_at_least` keeps that worthwhile.[^contextediting]
 
 ### Handling output
 
@@ -448,7 +465,7 @@ The **Model Context Protocol** standardises how an AI application connects to to
 - **Resources**: data the application can read, such as a file or a schema
 - **Prompts**: reusable templates, such as few-shot examples
 
-Messages are JSON-RPC 2.0 over one of two transports: **stdio** for a local server the host launches as a subprocess, or **Streamable HTTP** for a remote server shared by many clients, with OAuth recommended for authentication.[^mcp] The current protocol revision (2026-07-28) makes requests stateless, adds a `server/discover` request for capabilities, and deprecates the sampling and logging primitives (stdio servers should log to stderr); servers can also ask the user for input through **elicitation**.[^mcp]
+Messages are JSON-RPC 2.0 (a simple request/response format in JSON) over one of two transports: **stdio** (standard input and output) for a local server the host launches as a subprocess, or **Streamable HTTP** for a remote server shared by many clients, with OAuth recommended for authentication.[^mcp] The current protocol revision (2026-07-28) makes requests stateless, adds a `server/discover` request for capabilities, and deprecates the sampling primitive (a server asking the host's model to generate text, unrelated to sampling tokens) and the logging one (stdio servers should log to stderr); servers can also ask the user for input through **elicitation**.[^mcp]
 
 The payments team wants the same lookups available in the support assistant, in Claude Code for engineers, and in an internal ops agent. That's the MCP case: one server, maintained once.
 
@@ -514,7 +531,7 @@ A Skill teaches Claude *how* to do something with the tools it has; a tool or MC
 
 ### Workflow or agent?
 
-Anthropic draws the line clearly: **workflows** orchestrate LLMs and tools "through predefined code paths"; **agents** let the model direct its own process and tool use.[^agents] The advice is to start with the simplest solution that works, because agentic systems trade latency and cost for flexibility; often one well-prompted call with retrieval is enough.[^agents]
+Anthropic draws the line clearly: **workflows** orchestrate LLMs and tools "through predefined code paths"; **agents** let the model direct its own process and tool use.[^agents] The advice is to start with the simplest solution that works, because agentic systems trade latency and cost for flexibility; often one well-prompted call with retrieval (fetching relevant documents into the prompt) is enough.[^agents]
 
 ![Left: a workflow, where code fixes the path. A router classifies the ticket and sends it to one of two fixed prompt chains, with a code gate between steps. Right: an agent, where the model chooses its own next step in a loop of thinking, calling a tool and reading the result until the task is done, under guardrails](workflow-vs-agent.svg)
 
@@ -538,7 +555,7 @@ A **subagent** runs in its own context window and returns only a summary, so ver
 
 1. **Your own loop** on the Messages API, like `run_turn` above. Full control; you own the tool loop, context management and everything else.
 2. **The Claude Agent SDK** (`pip install claude-agent-sdk`): the same agent loop, built-in tools, permissions, hooks, subagents, sessions and context management that power Claude Code, as a Python or TypeScript library you run in your own process.[^agentsdk]
-3. **Claude Managed Agents**: Anthropic hosts the harness. You define an **agent** (model, system prompt, tools, MCP servers, skills), an **environment** (an Anthropic cloud sandbox or a self-hosted one), then start **sessions** and exchange **events**. It suits long-running, asynchronous work; it's in beta, and because sessions are stateful it isn't eligible for zero data retention.[^managed]
+3. **Claude Managed Agents**: Anthropic hosts the harness, meaning the agent loop, tools and runtime around the model. You define an **agent** (model, system prompt, tools, MCP servers, skills), an **environment** (an Anthropic cloud sandbox or a self-hosted one), then start **sessions** and exchange **events**. It suits long-running, asynchronous work; it's in beta, and because sessions are stateful it isn't eligible for zero data retention.[^managed]
 
 With the Agent SDK, custom tools are in-process MCP servers and hooks are Python callbacks:[^agentsdkpy]
 
@@ -619,7 +636,7 @@ asyncio.run(main())
 
 ## Claude Code (Domain 3, 3.1%)
 
-The domain is small but specific, and the same concepts carry into the Agent SDK.
+Claude Code is Anthropic's coding agent, run from the terminal, an IDE or the desktop app. The domain is small but specific, and the same concepts carry into the Agent SDK.
 
 **CLAUDE.md** files hold persistent instructions. They load from a managed policy location, from `~/.claude/CLAUDE.md` (you, every project), from the project (`./CLAUDE.md`, committed) and from `CLAUDE.local.md` (you, this project, gitignored). Files from the working directory and every directory above it are **concatenated, not overridden**, root first, so the closest file is read last; CLAUDE.md files in subdirectories load on demand when Claude works there. `@path` imports another file. Keep each file under about 200 lines, put path-specific guidance in `.claude/rules/`, and generate a starting file with `/init`. Claude Code can read a repository's `AGENTS.md` in place of CLAUDE.md, and it also keeps **auto memory**: notes Claude writes itself from your corrections, per repository, loaded each session (the first 200 lines or 25 KB).[^memory] Instructions are context, not enforcement: to block an action whatever Claude decides, use a hook.[^memory]
 
@@ -679,7 +696,7 @@ Anthropic's recommended defences:[^injection]
 - **Don't put your own instructions in tool results**: they're treated as untrusted too.
 - **Screen input and tool output** with a small model (Haiku 5.5) using structured output for a boolean verdict, and treat a `refusal` from the screen as a harmful verdict.
 - **Least privilege**: give the agent only the tools and data it needs, sandbox tool execution, and require confirmation for consequential actions.
-- **Red-team and monitor**: test with content that deliberately contains injections, and watch production outputs.
+- **Red-team and monitor**: attack your own system on purpose, testing with content that deliberately contains injections, and watch production outputs.
 
 The point the exam's own sample question makes: asking users nicely not to include malicious instructions isn't a control, and a model that follows instructions better isn't a defence.[^guide] The defence is structure, meaning where untrusted text can go and what it can trigger.
 
@@ -691,7 +708,7 @@ Layer them. Prompts set behaviour, classifiers screen content, and **hooks and p
 
 - Keep API keys out of prompts, code and repositories: environment variables or a secret manager, separate keys per environment, rotated, with the minimum permissions each workload needs. A 401 means a bad key; a 403 means the key lacks permission.[^errors]
 - **Authenticate and authorise in your application, not the model.** The assistant should only see payments belonging to the logged-in merchant because the tool enforces it, not because the prompt asks.
-- **Minimise PII** in context and logs: mask card numbers before they reach the model, and remember that transcripts and logs are data stores with their own retention.
+- **Minimise PII** (personally identifiable information) in context and logs: mask card numbers before they reach the model, and remember that transcripts and logs are data stores with their own retention.
 - **Monitor access**: log which tools ran, for whom, with what result, keyed by the request ID.
 
 ### Practice questions
@@ -785,6 +802,7 @@ Recovery follows from the diagnosis: retry with backoff for transient errors, fi
 
 [^guide]: Anthropic, ["Claude Certified Developer – Foundations Exam Guide", v1.0, July 2026](https://everpath-course-content.s3-accelerate.amazonaws.com/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1783542875/Claude+Certified+Developer+%E2%80%93+Foundations+Exam+Guide.pdf) (also downloadable from the Anthropic Partner Academy) — candidate profile, exam format, scoring, renewal, domain and skill weights, preparation advice, and the sample questions on batching, injection and MCP.
 [^models]: Anthropic, ["Models overview"](https://platform.claude.com/docs/en/about-claude/models/overview) — current models, IDs, pricing, default effort, 1M context and 128K output, thinking modes, pinned snapshot IDs, batch discount, cache read pricing, and cloud platform IDs.
+[^glossary]: Anthropic, ["Glossary"](https://platform.claude.com/docs/en/about-claude/glossary) — definitions of LLM, tokens (about 3.5 English characters each on Claude 4.7 and later), context window, temperature (including 0 not being fully deterministic), latency and time to first token.
 [^opus55]: Anthropic, ["Claude Opus 5.5 migration guide"](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide) — omit `temperature`, `top_p` and `top_k` on Opus 5.5 and steer with prompting; `temperature = 0` never guaranteed identical outputs.
 [^fastmode]: Anthropic, ["Fast mode"](https://platform.claude.com/docs/en/build-with-claude/fast-mode) — `speed: "fast"`, up to 2.5× output tokens per second on Opus 5.5, $8 / $40 per MTok, not available with the Batch API.
 [^tokencount]: Anthropic, ["Token counting"](https://platform.claude.com/docs/en/build-with-claude/token-counting) — `count_tokens` takes message inputs and returns an estimated input token count.

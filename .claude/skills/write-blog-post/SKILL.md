@@ -62,6 +62,7 @@ description: "One sentence: what the reader will understand by the end."
 ## 3. Style
 
 - **Concise and clean.** Shortest wording that keeps the technical point. One idea per paragraph. Don't restate the previous sentence. Keep "when not to" counterweights to a sentence or two.
+- **Define a concept before using it.** Don't assume the reader knows field jargon (the user hadn't met "temperature" in an LLM post). Give it a one-clause gloss where it first appears, or a short "concepts to know first" list when a post leans on many terms.
 - When review feedback adds a caveat, fold it into a clause where it belongs — don't give it its own paragraph. Accumulated caveats are the main way these posts bloat.
 - Code samples carry a lot of the explanation; keep them, keep them compiling (allowing `...` bodies), and let prose point at what matters in them.
 - Bold lead-ins (`**The smell.**`, `**Why it hurts.**`) work well for repeated section shapes. `##`/`###` headings, ```` ```csharp ```` fences.
