@@ -1,12 +1,32 @@
+{{- /* Contents toggle: a tab hanging under the sticky header, so the contents can
+       be shown or hidden from anywhere in the post. Same condition as below. */ -}}
+{{ define "header-extra" }}
+  {{ if and (ne .Params.toc false) (gt (len .Fragments.Headings) 0) }}
+    <button class="toc-toggle" type="button" aria-controls="toc" aria-expanded="true">
+      Contents <span class="toc-toggle-arrow" aria-hidden="true">▴</span>
+    </button>
+  {{ end }}
+{{ end }}
+
 {{ define "main" }}
   {{- /* Show a contents sidebar when the post has headings; `toc: false` in front matter opts out. */ -}}
   {{ $toc := and (ne .Params.toc false) (gt (len .Fragments.Headings) 0) }}
   {{ if $toc }}
   <div class="post-layout">
-    <details class="toc" open>
-      <summary>Contents</summary>
+    <script>
+      // Set the collapsed state before first paint so the layout doesn't jump.
+      // Narrow screens always start collapsed (the list would sit above the
+      // post); wide screens use the saved choice and default to expanded.
+      (() => {
+        let saved = null;
+        try { saved = localStorage.getItem("toc-collapsed"); } catch {}
+        const collapsed = matchMedia("(max-width: 1100px)").matches || saved === "1";
+        if (collapsed) document.currentScript.parentElement.classList.add("toc-collapsed");
+      })();
+    </script>
+    <aside id="toc" class="toc" aria-label="Contents">
       {{ .TableOfContents }}
-    </details>
+    </aside>
   {{ end }}
   <article class="post">
     <header class="post-header">
@@ -52,9 +72,37 @@
   </div>
   <script>
     (() => {
-      const toc = document.querySelector(".toc");
-      // Start collapsed on narrow screens, where the list sits above the post.
-      if (matchMedia("(max-width: 1100px)").matches) toc.open = false;
+      const layout = document.querySelector(".post-layout");
+      const toc = document.getElementById("toc");
+      const toggle = document.querySelector(".toc-toggle");
+      const arrow = toggle.querySelector(".toc-toggle-arrow");
+      const narrow = matchMedia("(max-width: 1100px)");
+
+      const sync = () => {
+        const collapsed = layout.classList.contains("toc-collapsed");
+        toggle.setAttribute("aria-expanded", String(!collapsed));
+        arrow.textContent = collapsed ? "▾" : "▴";
+      };
+      sync();
+
+      toggle.addEventListener("click", () => {
+        const collapsed = layout.classList.toggle("toc-collapsed");
+        if (!narrow.matches) {
+          try { localStorage.setItem("toc-collapsed", collapsed ? "1" : "0"); } catch {}
+        }
+        sync();
+        // On narrow screens the list sits above the post: bring it into view.
+        if (!collapsed && narrow.matches) toc.scrollIntoView({ block: "start" });
+      });
+
+      // On narrow screens, close the list after jumping to a section so it
+      // doesn't push the post down. Not saved: it's a one-off.
+      toc.addEventListener("click", (event) => {
+        if (narrow.matches && event.target.closest("a")) {
+          layout.classList.add("toc-collapsed");
+          sync();
+        }
+      });
 
       // Highlight the section currently being read.
       const links = new Map(

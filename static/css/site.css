@@ -9,8 +9,8 @@
   --accent: #7dd3fc;
   --accent-strong: #c084fc;
   --shadow: 0 24px 80px rgba(1, 6, 16, 0.42);
-  --content-width: 72rem;
-  --measure: 66ch;
+  --content-width: 88rem;
+  --measure: 72ch;
 }
 
 * {
@@ -118,7 +118,13 @@ blockquote {
 }
 
 .site-main {
-  padding-top: 3rem;
+  padding-top: 2rem;
+}
+
+/* Each block's own top margin spaces it from its neighbours; the first one
+   only needs the padding above. */
+.site-main > :first-child {
+  margin-top: 0;
 }
 
 .hero,
@@ -404,7 +410,7 @@ blockquote {
      underneath it. Keep it on one row, let it wrap tightly if it must, and
      let it scroll away. */
   .site-header {
-    position: static;
+    position: relative;
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
@@ -425,7 +431,7 @@ blockquote {
   }
 
   .site-main {
-    padding-top: 1.5rem;
+    padding-top: 2rem;
   }
 
   .feature-grid {
@@ -453,15 +459,53 @@ blockquote {
 }
 
 .post-layout > .post {
-  margin-top: 1.5rem;
+  margin-top: 0;
+}
+
+/* Collapsed: the list hides and the post takes the full width. Only the tab
+   under the header remains. */
+.post-layout.toc-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.toc-collapsed > .toc {
+  display: none;
+}
+
+/* The tab hanging under the sticky header that shows and hides the contents.
+   Being part of the header, it stays reachable anywhere in the post. */
+.toc-toggle {
+  position: absolute;
+  top: 100%;
+  left: 1.75rem;
+  margin-top: -1px;
+  padding: 0.2rem 0.9rem 0.3rem;
+  border: 1px solid var(--line);
+  border-top: none;
+  border-radius: 0 0 0.75rem 0.75rem;
+  background: rgba(8, 17, 31, 0.9);
+  backdrop-filter: blur(18px);
+  color: var(--accent);
+  font-family: Arial, sans-serif;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.toc-toggle:hover {
+  color: var(--text);
 }
 
 .toc {
   position: sticky;
-  top: 6.5rem;
-  max-height: calc(100vh - 8rem);
+  top: 7.5rem;
+  max-height: calc(100vh - 9rem);
   overflow-y: auto;
-  margin-top: 1.5rem;
+  /* A thin, faint thumb on no track, instead of the boxy grey default. */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(173, 197, 234, 0.18) transparent;
   padding: 1rem 1.1rem;
   border: 1px solid var(--line);
   border-radius: 1.25rem;
@@ -470,6 +514,10 @@ blockquote {
   font-family: Arial, sans-serif;
   font-size: 0.85rem;
   line-height: 1.4;
+}
+
+.toc:hover {
+  scrollbar-color: rgba(125, 211, 252, 0.4) transparent;
 }
 
 .toc > summary {
@@ -488,7 +536,7 @@ blockquote {
 }
 
 .toc > nav > ul {
-  margin-top: 0.75rem;
+  margin-top: 0;
 }
 
 .toc ul ul {
@@ -512,7 +560,7 @@ blockquote {
 }
 
 .post-content :is(h2, h3) {
-  scroll-margin-top: 6.5rem;
+  scroll-margin-top: 7.5rem;
 }
 
 @media (max-width: 1100px) {
@@ -523,6 +571,7 @@ blockquote {
   .toc {
     position: static;
     max-height: none;
+    margin-bottom: 1.5rem;
   }
 }
 
@@ -531,7 +580,7 @@ blockquote {
    away there too. */
 @media (max-height: 540px) {
   .site-header {
-    position: static;
+    position: relative;
   }
 }
 

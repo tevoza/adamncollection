@@ -26,6 +26,7 @@
             <a href="{{ .URL | relURL }}">{{ .Name }}</a>
           {{ end }}
         </nav>
+        {{ block "header-extra" . }}{{ end }}
       </header>
 
       <main class="site-main">
