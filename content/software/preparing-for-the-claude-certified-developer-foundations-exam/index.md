@@ -1,7 +1,7 @@
 ---
 title: "Preparing for the Claude Certified Developer Foundations Exam"
 date: 2026-11-01T16:00:00+02:00
-lastmod: 2026-12-03T14:59:09+02:00
+lastmod: 2026-12-06T15:40:30+02:00
 draft: false
 tags: ["software", "ai", "claude", "llm", "agents", "mcp", "certification", "ai-generated"]
 description: "A study guide for Anthropic's CCDV-F exam, worked through one Claude-powered payments support assistant: the API, models and cost, prompting and context, tools and MCP, agents, Claude Code, security and evals, with practice questions for each domain."
@@ -56,24 +56,26 @@ Prompting without examples is **zero-shot**; giving one or several worked exampl
 
 | Model | API ID | Price (input / output per MTok) | Best for | Default effort |
 |---|---|---|---|---|
-| Claude Fable 5.1 | `claude-fable-5-1` | $10 / $50 | Demanding reasoning, long-horizon agentic work | `high` |
+| Claude Fable 5.2 | `claude-fable-5-2` | $8 / $40 | Demanding reasoning, long-horizon agentic work | `high` |
 | Claude Opus 5.5 | `claude-opus-5-5` | $4 / $20 | Long-running agentic coding and knowledge work; the suggested starting point | `medium` |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | $2 / $10 | Best balance of speed and intelligence | `high` |
 | Claude Haiku 5.5 | `claude-haiku-5-5` | from $0.10 / $0.50 (prompts up to 100K tokens) | High-volume, latency-sensitive classification, extraction, routing | `medium` |
 
-All four take text and images, use tools, and have a 1M-token window. Anthropic's guidance is to start with Opus 5.5 for most workloads and move to Fable 5.1 when evals at higher effort still fall short.[^models] For the assistant, where chat latency and cost matter, that suggests Sonnet 5.5 for the conversation, Haiku 5.5 for cheap classification (routing a question, screening input), and Opus 5.5 where a task needs more reasoning.
+Each request is billed in two parts: **input** tokens (everything you send: system prompt, tool definitions, conversation history) at the first price, and **output** tokens (everything Claude generates, including thinking) at the second. Output costs 5× input on every model, so long replies and high effort drive cost more than long prompts. Haiku 5.5 is priced by prompt length: a request whose prompt is over 100K tokens, cache reads and writes included, pays $0.50 / $2.50.[^pricing]
+
+All four take text and images, use tools, and have a 1M-token window. Anthropic's guidance is to start with Opus 5.5 for most workloads and move to Fable 5.2 when evals at higher effort still fall short.[^models] For the assistant, where chat latency and cost matter, that suggests Sonnet 5.5 for the conversation, Haiku 5.5 for cheap classification (routing a question, screening input), and Opus 5.5 where a task needs more reasoning.
 
 **Fast mode** is a separate latency lever: `speed: "fast"` runs the same Opus 5.5 model with up to 2.5× more output tokens per second, at $8 / $40 per MTok. The gain is in output speed, not time to first token, and it isn't available through the Batches API.[^fastmode]
 
 **Every model ID is a pinned snapshot**, a fixed model version that won't change underneath you, including the dateless IDs used from the 4.6 generation on.[^models] Pin the ID in configuration, and treat a model upgrade as a change that needs your evals rerun, because behaviour does change between releases. Three examples from the current generation:
 
 - Claude 4.6 and later reject a **prefilled assistant message** (starting Claude's reply for it, say with `{`) with a 400; use structured outputs or instructions instead.[^errors]
-- Opus 5.5, Sonnet 5.5 and Fable 5.1 reject **forced tool use**, requiring the model to call a tool (`tool_choice` of `any` or `tool`); only `auto` and `none` are accepted.[^errors]
+- Opus 5.5, Sonnet 5.5 and Fable 5.2 reject **forced tool use**, requiring the model to call a tool (`tool_choice` of `any` or `tool`); only `auto` and `none` are accepted.[^errors]
 - Opus 5.5 defaults to `medium` effort where Opus 5 defaulted to `high`, so a request that omits effort does less reasoning than it did on the old model.[^effort]
 
 ### Thinking and effort
 
-Current models use **adaptive thinking**: the model decides how much to reason, and you steer it with **effort** rather than a token budget. The older "extended thinking" mode (`thinking.type: "enabled"` with `budget_tokens`) is not accepted on Claude 4.7 and later.[^errors] Thinking is always on for Opus 5.5 and Fable 5.1; Sonnet 5.5's lowest setting is `thinking: {"type": "between_tools"}`, and Haiku 5.5 accepts `disabled`.[^models][^errors]
+Current models use **adaptive thinking**: the model decides how much to reason, and you steer it with **effort** rather than a token budget. The older "extended thinking" mode (`thinking.type: "enabled"` with `budget_tokens`) is not accepted on Claude 4.7 and later.[^errors] Thinking is always on for Opus 5.5 and Fable 5.2; Sonnet 5.5's lowest setting is `thinking: {"type": "between_tools"}`, and Haiku 5.5 accepts `disabled`.[^models][^errors]
 
 Effort is set with `output_config.effort` and has five levels, `low`, `medium`, `high`, `xhigh` and `max`. It affects every output token, including tool calls, not just thinking: lower effort means fewer and terser tool calls.[^effort] It's a behavioural signal, not a strict budget.
 
@@ -87,7 +89,7 @@ The assistant sends the same long system prompt (policies, refund rules) and the
 
 - The cache covers the prompt in a fixed order, **`tools`, then `system`, then `messages`**, up to the block marked with `cache_control` (a **breakpoint**). A change at one level invalidates that level and everything after it.[^caching]
 - The default lifetime (**TTL**, time to live) is **5 minutes**, refreshed each time the entry is read; `"ttl": "1h"` gives an hour.[^caching]
-- Pricing relative to base input: a 5-minute write costs **1.25×**, a 1-hour write **2×**, and a read **0.1×** (0.05× on Opus 5.5 and Sonnet 5.5, 0.025× on Fable 5.1).[^caching]
+- Pricing relative to base input: a 5-minute write costs **1.25×**, a 1-hour write **2×**, and a read **0.1×** (0.05× on Opus 5.5 and Sonnet 5.5, 0.025× on Fable 5.2).[^caching]
 - You can set up to **4** explicit breakpoints, or add one top-level `cache_control` for automatic caching that moves the breakpoint forward as the conversation grows. Prompts below the minimum length (512 tokens on the current models) aren't cached, and no error is returned.[^caching]
 - `usage` reports `cache_creation_input_tokens` and `cache_read_input_tokens`; if both are 0, nothing was cached.[^caching]
 
@@ -137,9 +139,33 @@ batch = client.messages.batches.create(requests=[
 ])
 ```
 
-### Tracking tokens and cost
+### Working out cost
 
-Every response's `usage` reports input, output and cache tokens, which is the raw material for per-feature cost tracking. `client.messages.count_tokens()` takes the same input as a message and returns an estimated input token count before you send it, useful for routing and for fitting prompts to a budget.[^tokencount] A rough model for the assistant's cached system prompt: 6,000 tokens at Sonnet 5.5's $2 per MTok is $0.012 uncached, and $0.0006 as a cache read at 0.05×.
+Every response's `usage` reports input, output and cache tokens, which is the raw material for per-feature cost tracking. `client.messages.count_tokens()` takes the same input as a message and returns an estimated input token count before you send it, useful for routing and for fitting prompts to a budget.[^tokencount]
+
+The base prices are then adjusted by these multipliers:[^pricing][^caching]
+
+| Modifier | Applies to | Multiplier |
+|---|---|---|
+| Cache write, 5-minute TTL | Cached input, on the request that writes it | 1.25× input |
+| Cache write, 1-hour TTL | Cached input, on the request that writes it | 2× input |
+| Cache read | Cached input, on a hit | 0.1× input (0.05× Opus 5.5 and Sonnet 5.5, 0.025× Fable 5.2) |
+| Message Batches API | Input and output | 0.5× |
+| Fast mode (Opus 5.5) | Input and output | 2× ($8 / $40) |
+| US-only inference (`inference_geo`) | All tokens | 1.1× |
+
+Multipliers **stack**: a cache read inside a batch gets both discounts, and caching applies on top of fast mode. Fast mode can't be batched, and requests at different speeds don't share cached prefixes.[^pricing][^fastmode] Server tools can add fees on top of tokens; web search, for example, is $10 per 1,000 searches.[^pricing] A 5-minute cache write pays for itself on the first hit, but a 1-hour write needs two.
+
+One chat turn on Sonnet 5.5, with a 6,000-token cached system prompt, 1,000 tokens of conversation and a 500-token reply:
+
+| Part | Uncached | Cache hit |
+|---|---|---|
+| System prompt, 6,000 input tokens | $0.0120 | $0.0006 (at 0.05×) |
+| Conversation, 1,000 input tokens | $0.0020 | $0.0020 |
+| Reply, 500 output tokens | $0.0050 | $0.0050 |
+| **Total** | **$0.0190** | **$0.0076** |
+
+At 10,000 turns a day that's $190 against $76. Once the prefix is cached, the reply is two-thirds of the bill, so reply length and effort become the next levers to pull, and model choice still multiplies everything.
 
 Choosing between realtime and batch is a staple exam question: user-facing and interactive means the realtime Messages API; high-volume and latency-tolerant means batch. Shrinking `max_tokens` or downsizing the model doesn't address that trade-off.[^guide]
 
@@ -171,6 +197,24 @@ Choosing between realtime and batch is a staple exam question: user-facing and i
 - D. Opus 5.5 ignores the system prompt
 
 {{< answer >}}**B.** The default effort dropped a level, so set `output_config.effort` explicitly and rerun your evals after any model change. Thinking is always on for Opus 5.5 (C is wrong) and its window is 1M tokens (A is wrong).{{< /answer >}}
+
+**4.** The assistant handles 10,000 chat turns a day on Sonnet 5.5. Each turn sends a 6,000-token system prompt that almost always hits the cache, plus 1,000 tokens of conversation, and gets a 500-token reply. Finance asks for a 30% cut without changing the model. Which change is most likely to get there?
+
+- A. Switch the system prompt's cache to the 1-hour TTL
+- B. Halve the system prompt's length
+- C. Instruct shorter replies, and test a lower effort level against your evals
+- D. Move the chat to the Message Batches API
+
+{{< answer >}}**C.** With the prefix cached, a turn costs about $0.0076, and $0.005 of that is the reply, so halving output saves roughly a third. B saves 3,000 cached tokens at $0.10 per MTok, about 4%. A makes writes cost more and saves nothing when traffic already keeps the 5-minute entry warm. D halves the price, but batches aren't for interactive chat.{{< /answer >}}
+
+**5.** A nightly batch of tickets on Haiku 5.5 shares a 2,000-token instruction prompt cached with the 1-hour TTL. How are the cache reads billed?
+
+- A. At 0.1× base input; the batch discount doesn't apply to cached tokens
+- B. At 0.5× base input; the batch discount replaces the cache discount
+- C. At 0.05× base input; the two multipliers stack
+- D. Free; cache reads inside a batch aren't billed
+
+{{< answer >}}**C.** Pricing multipliers stack, so a cache read in a batch is 0.1 × 0.5 = 0.05× base input: $0.005 per MTok on Haiku 5.5 for prompts up to 100K tokens.{{< /answer >}}
 
 ## The Messages API in practice (Domain 2, 33.1%)
 
@@ -448,7 +492,7 @@ What the code shows, and the exam checks:
 
 - One `tool_result` per `tool_use`, matched by `tool_use_id`, all in the next user message. A response can contain **several tool calls at once** (parallel tool use); set `disable_parallel_tool_use` on `tool_choice` to limit it to one.[^tooluse]
 - Report failures with `is_error: true` and a useful message, so Claude can recover or explain, rather than raising and losing the turn.
-- `tool_choice` defaults to `auto`. Forcing a call (`any`, or a named `tool`) isn't supported on Opus 5.5, Sonnet 5.5 or Fable 5.1, as noted earlier; use `auto` with clear instructions, or strict tool use (up to 20 strict tools per request) for valid inputs.[^errors][^structured]
+- `tool_choice` defaults to `auto`. Forcing a call (`any`, or a named `tool`) isn't supported on Opus 5.5, Sonnet 5.5 or Fable 5.2, as noted earlier; use `auto` with clear instructions, or strict tool use (up to 20 strict tools per request) for valid inputs.[^errors][^structured]
 - Tool definitions cost input tokens on every request, plus a tool-use system prompt of a few hundred tokens.[^tooluse] A sprawling toolset is a cost and an accuracy problem.
 
 **Server tools** (`web_search`, `web_fetch`, `code_execution`, `tool_search`) run on Anthropic's infrastructure: you declare them and the results arrive in the same response, with no handler code (unless Claude calls one in the same parallel group as a client tool, in which case the turn stops at `tool_use` as usual).[^tooluse] **Anthropic-schema client tools**, such as `bash`, `text_editor` and `memory`, are the third kind: Anthropic defines and trains the schema, but your application still runs each call.[^tooluse] The SDK's **tool runner** can also drive the loop above for you.[^tooluse]
@@ -804,7 +848,8 @@ Recovery follows from the diagnosis: retry with backoff for transient errors, fi
 [^models]: Anthropic, ["Models overview"](https://platform.claude.com/docs/en/about-claude/models/overview) — current models, IDs, pricing, default effort, 1M context and 128K output, thinking modes, pinned snapshot IDs, batch discount, cache read pricing, and cloud platform IDs.
 [^glossary]: Anthropic, ["Glossary"](https://platform.claude.com/docs/en/about-claude/glossary) — definitions of LLM, tokens (about 3.5 English characters each on Claude 4.7 and later), context window, temperature (including 0 not being fully deterministic), latency and time to first token.
 [^opus55]: Anthropic, ["Claude Opus 5.5 migration guide"](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide) — omit `temperature`, `top_p` and `top_k` on Opus 5.5 and steer with prompting; `temperature = 0` never guaranteed identical outputs.
-[^fastmode]: Anthropic, ["Fast mode"](https://platform.claude.com/docs/en/build-with-claude/fast-mode) — `speed: "fast"`, up to 2.5× output tokens per second on Opus 5.5, $8 / $40 per MTok, not available with the Batch API.
+[^fastmode]: Anthropic, ["Fast mode"](https://platform.claude.com/docs/en/build-with-claude/fast-mode) — `speed: "fast"`, up to 2.5× output tokens per second on Opus 5.5, $8 / $40 per MTok, not available with the Batch API, and no shared cached prefixes across speeds.
+[^pricing]: Anthropic, ["Pricing"](https://platform.claude.com/docs/en/about-claude/pricing) — input and output prices, Haiku 5.5's prompt-length tiers, cache multipliers, the 50% batch discount on input and output, multipliers stacking, fast mode with caching, the 1.1× US-only inference multiplier, and web search fees.
 [^tokencount]: Anthropic, ["Token counting"](https://platform.claude.com/docs/en/build-with-claude/token-counting) — `count_tokens` takes message inputs and returns an estimated input token count.
 [^pdf]: Anthropic, ["PDF support"](https://platform.claude.com/docs/en/build-with-claude/pdf-support) — `document` blocks, source types, and pages processed as images.
 [^plugins]: Anthropic, ["Plugins overview"](https://code.claude.com/docs/en/plugins) — plugin components and manifest, marketplaces, install scopes, and what an enabled plugin adds to every session.
