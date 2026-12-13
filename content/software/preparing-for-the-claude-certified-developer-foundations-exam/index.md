@@ -1,7 +1,7 @@
 ---
 title: "Preparing for the Claude Certified Developer Foundations Exam"
 date: 2026-11-01T16:00:00+02:00
-lastmod: 2026-12-13T09:39:06+02:00
+lastmod: 2026-12-13T12:09:24+02:00
 draft: false
 tags: ["software", "ai", "claude", "llm", "agents", "mcp", "certification", "ai-generated"]
 description: "A study guide for Anthropic's CCDV-F exam, worked through one Claude-powered payments support assistant: the API, models and cost, prompting and context, tools and MCP, agents, Claude Code, security and evals, with practice questions for each domain."
@@ -45,6 +45,7 @@ The rest of the post uses these terms freely, so they're defined here once.
 - **Thinking and effort.** Current Claude models can reason step by step in a separate thinking block before the final answer. **Effort** is the setting for how much reasoning and work the model puts into a response.
 - **Tool.** A function you describe to the model (a name, what it does, its inputs), such as "look up a payment". The model can ask for it to be called; your code runs it and sends back the result.
 - **Agent.** A model running in a loop, choosing tools and acting on their results until a task is done, rather than answering once.
+- **Hook.** Your own code, which an agent harness such as Claude Code runs automatically at a fixed point in that loop, for example just before a tool runs or when the agent tries to finish. It runs every time its event fires, whatever the model decided, so it can enforce a rule that an instruction can only request.
 - **Eval.** Short for evaluation: a set of test inputs plus a way to score the outputs, rerun whenever the prompt or model changes. It's the LLM equivalent of a test suite.
 - **Latency.** How long a response takes. **Time to first token** is how long before the first token of the answer arrives.[^glossary]
 
@@ -265,7 +266,7 @@ Every response says why it stopped, and handling each case is the core of a robu
 | `max_tokens` | Hit your `max_tokens` | Raise it or continue; the output is truncated |
 | `stop_sequence` | Emitted one of your `stop_sequences` | Check `stop_sequence` for which |
 | `tool_use` | Wants to call a tool | Run it, send back a `tool_result` |
-| `pause_turn` | A server-tool loop hit its iteration limit | Send the assistant content back unchanged to continue |
+| `pause_turn` | Server tools ([see the tool loop](#the-tool-loop)) hit their iteration limit | Send the assistant content back unchanged to continue |
 | `refusal` | Declined to respond | Read `stop_details`; retry on another model if appropriate |
 | `model_context_window_exceeded` | Filled the context window | Treat as truncated |
 
@@ -520,7 +521,7 @@ Treat model output like any external input. Validate it against a schema; parse 
 
 ### The tool loop
 
-A tool is a function you describe with a name, a description and a JSON Schema. Claude decides when to call it; for a **client tool**, your code runs it:
+A tool is a function you describe with a name, a description and a JSON Schema. Claude can't run your code; it can only ask. The response ends with `stop_reason: "tool_use"` and the call it wants. For a **client tool**, your code runs it, appends the result to the conversation and sends the whole conversation again. That repeats until the stop reason is something else, and each pass is a separate request.[^tooluse] Claude Code and the Agent SDK run this loop for you, and their hooks plug into it: `PreToolUse` runs between Claude asking for a tool and the tool running, and `Stop` runs when the loop would end.[^hooks]
 
 ![The client tool loop. The application sends messages and tool definitions to Claude. Claude replies with stop_reason tool_use and a tool_use block naming the tool and its input. The application runs the tool against the payments service and sends a tool_result block with the matching tool_use_id. Claude then answers, or calls another tool](tool-loop.svg)
 
@@ -827,7 +828,7 @@ Other built-in commands worth recognising: `/init` (a starter CLAUDE.md), `/memo
 | `plan` | Explores and plans without editing |
 | `auto` | A background classifier checks each action instead of asking you |
 | `dontAsk` | Denies anything that would otherwise prompt; for unattended runs with an allowlist |
-| `bypassPermissions` | Skips prompts entirely; only for isolated sandboxes |
+| `bypassPermissions` | Skips prompts, except explicit `ask` rules and a few protected actions; only for isolated sandboxes |
 
 **Permission rules** go in the `permissions` block of a settings file: `allow`, `ask` and `deny` lists of patterns such as `Bash(npm run test *)`, `Read(./.env)`, `WebFetch(domain:example.com)` or `mcp__payments__refund_payment`. Rules are checked **deny, then ask, then allow**, and the first match wins whatever its specificity. An `allow` rule therefore can't carve an exception out of a `deny`.[^permissions]
 
@@ -840,6 +841,10 @@ Other built-in commands worth recognising: `/init` (a starter CLAUDE.md), `/memo
   }
 }
 ```
+
+Modes don't override `deny` or `ask` rules. `deny` rules block in every mode, including `bypassPermissions`, and an action matching an explicit `ask` rule still prompts in auto mode.[^permmodes] In auto mode, if the classifier blocks actions 3 times in a row or 20 times in total, Claude Code pauses auto mode and goes back to asking you.[^permmodes]
+
+A Bash rule matches command text, so it isn't a security boundary. `Bash(git push *)` doesn't catch `git -C . push origin main`, and a rule for a runner such as `npx *` or `docker exec *` covers any command it runs.[^permissions] For anything that matters, also take away the access itself: branch protection, pipeline approvals, a read-only database user.
 
 ### Instructions and settings
 
@@ -899,7 +904,7 @@ Custom slash commands have been merged into skills: `.claude/commands/deploy.md`
 
 **Subagents** are Markdown files in `.claude/agents/` or `~/.claude/agents/`. Each has a `name` and a `description` (which drives delegation), and optionally a `tools` allowlist and a `model`. Each runs in its own context.[^subagents]
 
-**Hooks** are configured in settings files, by event, with a `matcher` that filters on the tool name:[^hooks]
+**Hooks** run your code at fixed points in the agent loop ([see the tool loop](#the-tool-loop)). They're configured in settings files, by event, with a `matcher` that filters on the tool name:[^hooks]
 
 ```json
 {
@@ -919,7 +924,7 @@ There are dozens of events. The common ones are `SessionStart`, `UserPromptSubmi
 
 A command hook gets JSON on stdin. **Exit code 2 blocks** the action and feeds stderr back to Claude, while exit 1 is a non-blocking error. For finer control, exit 0 with JSON such as `permissionDecision: "deny"`.
 
-On `Stop`, a block sends Claude back to work (see the Agents section), so the hook above can refuse to let it finish until the tests pass; check the input's `stop_hook_active` flag to avoid an endless loop.[^hooks]
+On `Stop`, a block sends Claude back to work (see the Agents section), so the hook above can refuse to let it finish until the tests pass; check the input's `stop_hook_active` flag so it sends Claude back once rather than repeatedly. Claude Code also overrides a `Stop` hook after 8 blocks in a row.[^hooks][^hooksguide]
 
 **MCP servers** are added with `claude mcp add`. Use `--transport http <name> <url>` for a remote server, or `<name> -- <command>` for a local stdio one. The scope decides who gets the server:[^mcpcc]
 
@@ -951,6 +956,49 @@ The guide's skill here starts from a repeatable team workflow and asks which mec
 | A verbose side task, or different tools or model | Subagent | Own context window; returns a summary |
 | Access to an external system | MCP server | One server shared across hosts |
 | Several of these shipped to other teams | Plugin, through a marketplace | One versioned, installable unit |
+
+### Turning a rule into a control
+
+The table above chooses a mechanism. A rule that must hold also needs a strength and a place in the loop, and four questions settle both:
+
+1. **Can a script check it?** "No file differs from the base branch only in whitespace" can be checked by a script, so it belongs in a hook. "Only comment where the surrounding code is commented" needs judgment, so it stays an instruction (a rules file with `paths:`), or goes to a `prompt` or `agent` hook, where a model reviews the work. That's stronger than an instruction, but it's still a model weighing it.[^hooksguide]
+2. **Where in the loop should it run?** Before an action (`PreToolUse`, permission rules), after one (`PostToolUse`), or when Claude tries to finish (`Stop`, which sees the final state). A `PostToolUse` matcher on `Edit|Write` doesn't fire when Claude edits a file through Bash, so a rule about the result needs a `Stop` check as well.[^hooksguide]
+3. **What happens when it fails?** Block, with a reason Claude acts on, or ask a human, with an `ask` rule or a hook returning `permissionDecision: "ask"`. A headless `-p` run has no one to ask, so a call that needs approval is denied and Claude carries on without it.[^permmodes] To get approval anyway, a `PreToolUse` hook can return `"defer"`, which ends the turn with the tool call kept so a wrapper can ask and resume; `--permission-prompt-tool`, a `canUseTool` callback or a `PermissionRequest` hook can also answer the request.[^hooks][^permmodes]
+4. **Who could get round it?** From weakest to strongest: an instruction, a model-judged hook, a script hook or permission rule, then a control outside the agent (branch protection, pipeline approvals, scoped credentials). Match the strength to the cost of a violation, because a hook adds latency to every event it fires on and a false positive blocks legitimate work.
+
+| Rule | Script can check? | Where | On failure | Backstop |
+|---|---|---|---|---|
+| Diffs carry only material change | Yes | `PostToolUse` formats edited files; `Stop` checks the result | Block with the files to fix | Code review |
+| Comment only where surrounding code is | No | Rules file, or a `prompt` hook on `Stop` | Model's judgment | Code review |
+| A human approves pushes, deploys and data changes | Yes | `ask` rules or a `PreToolUse` hook | Prompt; `defer` when headless | Branch protection, scoped credentials |
+
+The first row is a common problem: formatters usually rewrite the whole file, so an agent's small change arrives wrapped in layout noise. A `PostToolUse` hook can run the formatter on each file Claude edits.[^hooksguide] Formatting only the changed lines needs a formatter with a line-range option, or a script that keeps only the formatter's changes overlapping Claude's. A `Stop` hook then checks the final state:
+
+```bash
+#!/usr/bin/env bash
+# Stop hook: don't finish while a file differs from the base branch only in whitespace.
+# Only for languages where whitespace is insignificant; spacing inside strings also counts as noise.
+input=$(cat)
+cd "$(git rev-parse --show-toplevel)" || exit 0
+base=$(git merge-base "${BASE_BRANCH:-origin/main}" HEAD 2>/dev/null) || exit 0
+noisy=""
+while IFS= read -r -d '' f; do
+  [ -f "$f" ] && git cat-file -e "$base:$f" 2>/dev/null || continue   # skip deleted and new files
+  if [ "$(git show "$base:$f" | tr -d '[:space:]')" = "$(tr -d '[:space:]' < "$f")" ]; then
+    noisy+=" $f"
+  fi
+done < <(git diff -z --name-only "$base" -- '*.cs' '*.java' '*.ts')
+[ -z "$noisy" ] && exit 0
+if [ "$(jq -r .stop_hook_active <<<"$input")" = true ]; then   # already sent back once: report, don't loop
+  jq -n --arg m "Still whitespace-only:$noisy" '{systemMessage: $m}'
+else
+  jq -n --arg r "Revert your whitespace-only changes to:$noisy" '{decision: "block", reason: $r}'
+fi
+```
+
+It sends Claude back once, then reports what's left to you instead of looping.
+
+For the third row, list the outward actions as `ask` rules: `Bash(git push *)`, `Bash(kubectl apply *)`, or `mcp__<server>__*` for every tool on a server that changes tickets, pipelines or data. Those prompts appear even in auto mode. Behind them sit controls the agent can't get round, because a Bash rule only matches command text.
 
 ### Headless and CI
 
@@ -1169,6 +1217,8 @@ Retrying a deterministic stop, or raising `max_tokens` without ever checking `st
 | Procedure Claude needs sometimes | Skill |
 | Rule that must hold | Hook or permission rule, not an instruction |
 | Step that must always happen | `Stop` hook that blocks finishing until it's done |
+| Human approval even in auto mode | `ask` rule or a hook returning `ask`, backed by branch protection and scoped credentials; `defer` in headless runs |
+| Placing a check | Before an action `PreToolUse`, after an edit `PostToolUse`, before finishing `Stop` |
 | Answers must come from given documents | Citations on `document` blocks, "only from the documents", allow "not found" |
 | Team workflow in Claude Code | CLAUDE.md for facts, rules for paths, skill for procedures, hook for enforcement, plugin to distribute |
 | Claude from a browser or mobile app | Server-side proxy holding a workspace-scoped key |
@@ -1220,7 +1270,7 @@ Retrying a deterministic stop, or raising `max_tokens` without ever checking `st
 [^memory]: Anthropic, ["How Claude remembers your project"](https://code.claude.com/docs/en/memory) — CLAUDE.md locations, concatenated load order, on-demand subdirectory files, imports, `.claude/rules/` and path-scoped rules with `paths:`, size guidance, `/init`, and hooks for enforcement.
 [^settings]: Anthropic, ["Settings files and precedence"](https://code.claude.com/docs/en/settings) — the four settings files, precedence order, and lists merging across scopes.
 [^skills]: Anthropic, ["Extend Claude with skills"](https://code.claude.com/docs/en/skills) — `SKILL.md` frontmatter (`description`, `allowed-tools`, `disable-model-invocation`, `context: fork`), locations and plugin namespacing, progressive disclosure, commands merged into skills, and when to use a skill versus CLAUDE.md or a subagent.
-[^hooks]: Anthropic, ["Hooks reference"](https://code.claude.com/docs/en/hooks) — hook events, settings configuration and matchers, handler types, stdin input, exit code semantics (2 blocks, 1 doesn't), JSON decisions, `Stop` hooks blocking with `decision: "block"` and `stop_hook_active`, and security considerations including `allowManagedHooksOnly`.
+[^hooks]: Anthropic, ["Hooks reference"](https://code.claude.com/docs/en/hooks) — hook events, settings configuration and matchers, handler types, stdin input, exit code semantics (2 blocks, 1 doesn't), JSON decisions, `Stop` hooks blocking with `decision: "block"` and `stop_hook_active`, the `ask` and `defer` permission decisions, and security considerations including `allowManagedHooksOnly`.
 [^headless]: Anthropic, ["Run Claude Code programmatically"](https://code.claude.com/docs/en/headless) — `claude -p`, output formats, `--allowedTools`, permission modes, `--continue` and `--resume`, and `--bare`.
 [^injection]: Anthropic, ["Mitigate jailbreaks and prompt injections"](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks) — direct and indirect injection, harmlessness screens, untrusted content in tool results, JSON encoding, least privilege, screening tool output, and red-teaming.
 [^evals]: Anthropic, ["Define success criteria and build evaluations"](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests) — success criteria, eval design principles, grading methods, and tips for LLM-based grading.
@@ -1233,6 +1283,8 @@ Retrying a deterministic stop, or raising `max_tokens` without ever checking `st
 [^checkpointing]: Anthropic, ["Checkpointing"](https://code.claude.com/docs/en/checkpointing) — `/rewind`, restore options, Bash changes not tracked, and `--fork-session`.
 [^commands]: Anthropic, ["Commands"](https://code.claude.com/docs/en/commands) — built-in commands including `/init`, `/memory`, `/permissions`, `/hooks`, `/mcp`, `/plugin`, `/context`, `/compact` and `/clear`.
 [^permissions]: Anthropic, ["Configure permissions"](https://code.claude.com/docs/en/permissions) — permission modes, rule syntax, and evaluation order (deny, then ask, then allow; first match wins).
+[^permmodes]: Anthropic, ["Choose a permission mode"](https://code.claude.com/docs/en/permission-modes) — deny rules in every mode, explicit ask rules that no mode auto-approves, auto mode's fallback to prompting after 3 consecutive or 20 total blocks, and headless calls needing approval being denied.
+[^hooksguide]: Anthropic, ["Automate workflows with hooks"](https://code.claude.com/docs/en/hooks-guide) — the `PostToolUse` auto-format example with matcher `Edit|Write` (which doesn't fire for edits made through Bash), `prompt` and `agent` hooks, and the cap on consecutive `Stop` blocks.
 [^mcpcc]: Anthropic, ["Connect Claude Code to tools via MCP"](https://code.claude.com/docs/en/mcp) — `claude mcp add` for HTTP and stdio servers, local, project and user scopes, `.mcp.json` approval, and scope precedence.
 [^ghactions]: Anthropic, ["Claude Code GitHub Actions"](https://code.claude.com/docs/en/github-actions) — `anthropics/claude-code-action@v1`, `@claude` triggers and `prompt` automation, `/install-github-app`, and authentication secrets.
 [^auth]: Anthropic, ["Authentication"](https://platform.claude.com/docs/en/manage-claude/authentication) — call the API from your back end, not browser code, `dangerouslyAllowBrowser`, and App Attest for iOS and macOS apps.
